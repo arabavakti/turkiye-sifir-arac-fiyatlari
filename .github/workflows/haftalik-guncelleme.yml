@@ -1,0 +1,55 @@
+# Her pazartesi Araba Vakti'nin güncel fiyat listesini (CSV) indirir, haftalık kopyayı ve birleşik dosyayı günceller.
+# Elle çalıştırmak için: Actions → "Haftalık fiyat listesi" → Run workflow.
+name: Haftalık fiyat listesi
+
+on:
+  schedule:
+    - cron: "17 4 * * 1" # pazartesi 07:17 (İstanbul)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: haftalik-guncelleme
+  cancel-in-progress: false
+
+jobs:
+  guncelle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Güncel listeyi indir ve doğrula
+        run: |
+          set -euo pipefail
+          tarih=$(TZ=Europe/Istanbul date +%F)
+          curl -fsSL --retry 4 --retry-delay 20 \
+            -A "arabavakti-veri-seti/1.0 (+https://github.com/arabavakti/turkiye-sifir-arac-fiyatlari)" \
+            https://arabavakti.com/veri/fiyat-listesi.csv -o yeni.csv
+          # Doğrulama: başlık satırı aynı, en az 300 versiyon, her satırda aynı sütun sayısı
+          head -1 yeni.csv | grep -qx 'date,brand,model,class,body_type,version,trim,engine,fuel,transmission,drivetrain,model_year,power_hp,engine_cc,battery_kwh,wltp_consumption,otv_rate,list_price_try,campaign_price_try,url'
+          satir=$(($(wc -l < yeni.csv) - 1))
+          echo "versiyon: $satir"
+          [ "$satir" -ge 300 ] || { echo "Çok az satır ($satir) — kaydedilmedi"; exit 1; }
+          python3 - <<'PY'
+          import csv, sys
+          with open("yeni.csv", newline="", encoding="utf-8") as f:
+              rows = list(csv.reader(f))
+          n = len(rows[0])
+          bad = [i for i, r in enumerate(rows) if len(r) != n]
+          sys.exit(f"Sütun sayısı tutmayan satırlar: {bad[:5]}" if bad else 0)
+          PY
+          mkdir -p veri/haftalik
+          cp yeni.csv "veri/haftalik/fiyat-listesi-${tarih}.csv"
+          mv yeni.csv veri/fiyat-listesi-guncel.csv
+          { head -1 veri/fiyat-listesi-guncel.csv; for f in veri/haftalik/*.csv; do tail -n +2 "$f"; done; } > veri/fiyat-listesi-tum-haftalar.csv
+
+      - name: Kaydet
+        run: |
+          git config user.name "araba-vakti-bot"
+          git config user.email "info@arabavakti.com"
+          git add veri
+          if git diff --cached --quiet; then echo "Değişiklik yok"; exit 0; fi
+          git commit -m "Haftalık fiyat listesi: $(TZ=Europe/Istanbul date +%F)"
+          git push
