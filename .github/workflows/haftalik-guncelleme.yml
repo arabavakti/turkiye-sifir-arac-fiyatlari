@@ -1,4 +1,6 @@
 # Her pazartesi Araba Vakti'nin güncel fiyat listesini (CSV) indirir, haftalık kopyayı ve birleşik dosyayı günceller.
+# Ardından aynı dosyaları Kaggle'daki kopyaya (arabavakti/turkey-new-car-prices-weekly) yeni sürüm olarak yükler.
+# Kaggle adımı için depo ayarlarında KAGGLE_API_TOKEN secret'ı gerekir; yoksa adım atlanır, GitHub güncellemesi yine yapılır.
 # Elle çalıştırmak için: Actions → "Haftalık fiyat listesi" → Run workflow.
 name: Haftalık fiyat listesi
 
@@ -53,3 +55,19 @@ jobs:
           if git diff --cached --quiet; then echo "Değişiklik yok"; exit 0; fi
           git commit -m "Haftalık fiyat listesi: $(TZ=Europe/Istanbul date +%F)"
           git push
+
+      # Kaggle kopyasını güncelle. Hata olursa yalnız bu adım kırmızı olur; GitHub'taki güncelleme yukarıda kaydedilmiştir.
+      - name: Kaggle'a yeni sürüm yükle
+        if: ${{ env.KAGGLE_API_TOKEN != '' }}
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          pip install --quiet "kaggle>=1.8.0"
+          mkdir -p kaggle-yukleme
+          cp veri/fiyat-listesi-guncel.csv veri/fiyat-listesi-tum-haftalar.csv README.md LICENSE kaggle-yukleme/
+          printf '{"id": "arabavakti/turkey-new-car-prices-weekly"}\n' > kaggle-yukleme/dataset-metadata.json
+          kaggle datasets version -p kaggle-yukleme -m "Haftalık fiyat listesi: $(TZ=Europe/Istanbul date +%F)"
+
+env:
+  KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
