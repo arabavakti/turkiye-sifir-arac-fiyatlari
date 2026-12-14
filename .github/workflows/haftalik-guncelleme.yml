@@ -1,5 +1,5 @@
 # Her pazartesi Araba Vakti'nin güncel fiyat listesini (CSV) indirir, haftalık kopyayı ve birleşik dosyayı günceller.
-# Ardından aynı dosyaları Kaggle'daki kopyaya (arabavakti/turkey-new-car-prices-weekly) yeni sürüm olarak yükler.
+# Ardından aynı dosyaları Kaggle'daki kopyaya (arabavakti/turkey-new-car-prices-weekly) yeni sürüm olarak yükler (veri seti yoksa oluşturur).
 # Kaggle adımı için depo ayarlarında KAGGLE_API_TOKEN secret'ı gerekir; yoksa adım atlanır, GitHub güncellemesi yine yapılır.
 # Elle çalıştırmak için: Actions → "Haftalık fiyat listesi" → Run workflow.
 name: Haftalık fiyat listesi
@@ -56,7 +56,9 @@ jobs:
           git commit -m "Haftalık fiyat listesi: $(TZ=Europe/Istanbul date +%F)"
           git push
 
-      # Kaggle kopyasını güncelle. Hata olursa yalnız bu adım kırmızı olur; GitHub'taki güncelleme yukarıda kaydedilmiştir.
+      # Kaggle kopyasını güncelle. Veri seti Kaggle'da yoksa oluşturur, varsa yeni sürüm yükler.
+      # Kaggle aracı hata verdiğinde de 0 ile çıkabildiği için çıktıda "error" aranır: hata olursa bu adım kırmızı olur.
+      # GitHub'taki güncelleme yukarıda kaydedilmiştir; bu adımın hatası onu etkilemez.
       - name: Kaggle'a yeni sürüm yükle
         if: ${{ env.KAGGLE_API_TOKEN != '' }}
         env:
@@ -66,8 +68,50 @@ jobs:
           pip install --quiet "kaggle>=1.8.0"
           mkdir -p kaggle-yukleme
           cp veri/fiyat-listesi-guncel.csv veri/fiyat-listesi-tum-haftalar.csv README.md LICENSE kaggle-yukleme/
-          printf '{"id": "arabavakti/turkey-new-car-prices-weekly"}\n' > kaggle-yukleme/dataset-metadata.json
-          kaggle datasets version -p kaggle-yukleme -m "Haftalık fiyat listesi: $(TZ=Europe/Istanbul date +%F)"
+          python3 - <<'PY'
+          import json
+          aciklama = """# Turkey New Car Prices (Weekly)
+
+          List prices and campaign prices of every new passenger car and light commercial vehicle on sale in Turkey, one row per version (trim + engine). Compiled by [Araba Vakti](https://arabavakti.com) from the brands' official price lists and campaign pages.
+
+          **Updated weekly** (every Monday) from the GitHub repository [arabavakti/turkiye-sifir-arac-fiyatlari](https://github.com/arabavakti/turkiye-sifir-arac-fiyatlari).
+
+          ## Files
+
+          - `fiyat-listesi-guncel.csv`: latest weekly snapshot
+          - `fiyat-listesi-tum-haftalar.csv`: all weekly snapshots combined (price history)
+
+          ## Columns
+
+          `date, brand, model, class, body_type, version, trim, engine, fuel, transmission, drivetrain, model_year, power_hp, engine_cc, battery_kwh, wltp_consumption, otv_rate, list_price_try, campaign_price_try, url`
+
+          Prices are in Turkish lira (TRY) and include taxes (ÖTV special consumption tax + 20% VAT). `otv_rate` is empty where the brand does not publish it. `campaign_price_try` is empty when there is no campaign. Column details are in README.md.
+
+          ## License and attribution
+
+          CC BY 4.0. Please credit: **Source: Araba Vakti (arabavakti.com)**
+
+          This is not an official price list. Check the brand or dealer before buying.
+          """
+          meta = {
+              "id": "arabavakti/turkey-new-car-prices-weekly",
+              "title": "Turkey New Car Prices (Weekly)",
+              "subtitle": "List & campaign prices of every new car on sale in Turkey, updated weekly",
+              "description": "\n".join(l.strip() if not l.strip().startswith("-") else l.strip() for l in aciklama.splitlines()),
+              "licenses": [{"name": "CC-BY-4.0"}],
+              "keywords": ["tabular", "automobiles and vehicles", "economics", "time series analysis", "europe"],
+          }
+          json.dump(meta, open("kaggle-yukleme/dataset-metadata.json", "w", encoding="utf-8"), ensure_ascii=False)
+          PY
+          mesaj="Haftalık fiyat listesi: $(TZ=Europe/Istanbul date +%F)"
+          if kaggle datasets status arabavakti/turkey-new-car-prices-weekly >/dev/null 2>&1; then
+            cikti=$(kaggle datasets version -p kaggle-yukleme -m "$mesaj" 2>&1) || { echo "$cikti"; exit 1; }
+          else
+            echo "Veri seti Kaggle'da yok — oluşturuluyor"
+            cikti=$(kaggle datasets create -p kaggle-yukleme --public 2>&1) || { echo "$cikti"; exit 1; }
+          fi
+          echo "$cikti"
+          if echo "$cikti" | grep -qi "error"; then echo "Kaggle yüklemesi başarısız"; exit 1; fi
 
 env:
   KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
